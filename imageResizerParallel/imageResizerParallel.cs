@@ -11,7 +11,8 @@ using System.Threading.Tasks;
 public static class ImageResizerParallel
 {
     public static void Main(string[] args) => Run(args);
-    static readonly Dictionary<string, (int W, int H)> Resolutions = new()
+
+    static readonly Dictionary<string, (int W, int H)> Formats = new()
     {
         { "1080p", (1920, 1080) },
         { "720p",  (1280, 720)  },
@@ -20,124 +21,135 @@ public static class ImageResizerParallel
 
     public static void Run(string[] args)
     {
-        var sw = Stopwatch.StartNew();
+        var chrono = Stopwatch.StartNew();
 
-        string inputFolder = args != null && args.Length > 0 ? args[0] : @"C:\Users\kilia\Pictures\Exercice_C#\Model";
-        string outputFolder = args != null && args.Length > 1 ? args[1] : @"C:\Users\kilia\Pictures\Exercice_C#\ResultatParallel";
+        string dossierSource = args != null && args.Length > 0 ? args[0] : @"C:\Users\kilia\Pictures\Exercice_C#\Model";
+        string dossierSortie = args != null && args.Length > 1 ? args[1] : @"C:\Users\kilia\Pictures\Exercice_C#\ResultatParallel";
 
-        if (!Directory.Exists(inputFolder))
+        if (!Directory.Exists(dossierSource))
         {
-            Console.WriteLine($"Input folder does not exist: {inputFolder}");
+            Console.WriteLine($"Dossier introuvable : {dossierSource}");
             return;
         }
 
-        Directory.CreateDirectory(outputFolder);
+        Directory.CreateDirectory(dossierSortie);
 
-        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".bmp" };
+        var extensionsAcceptees = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { ".jpg", ".jpeg", ".png", ".bmp" };
 
-        var files = Directory.GetFiles(inputFolder)
-                             .Where(f => extensions.Contains(Path.GetExtension(f)))
-                             .ToArray();
+        var images = Directory.GetFiles(dossierSource)
+                              .Where(f => extensionsAcceptees.Contains(Path.GetExtension(f)))
+                              .ToArray();
 
-        if (files.Length == 0)
+        if (images.Length == 0)
         {
-            Console.WriteLine("No images found in input folder.");
+            Console.WriteLine("Aucune image trouvée dans le dossier source.");
             return;
         }
 
-        var formats = new (ImageFormat Format, string Ext)[]
+        Console.WriteLine($"{images.Length} image(s) trouvée(s), démarrage en parallèle...\n");
+
+        var formatsExport = new (ImageFormat Format, string Ext)[]
         {
-            (ImageFormat.Jpeg, ".jpg"),
-            (ImageFormat.Png,  ".png"),
-            (ImageFormat.Bmp,  ".bmp"),
+            (ImageFormat.Jpeg, ".jpg")
         };
 
-        var fileOptions = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) };
+        var optionsFichiers = new ParallelOptions
+        { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) };
 
-        Parallel.ForEach(files, fileOptions, file =>
+        Parallel.ForEach(images, optionsFichiers, fichier =>
         {
-            Console.WriteLine($"\n[Parallel] Processing: {Path.GetFileName(file)}");
+            Console.WriteLine($"→ {Path.GetFileName(fichier)}");
             try
             {
-                byte[] data = File.ReadAllBytes(file);
+                byte[] octets = File.ReadAllBytes(fichier);
 
-                var combos = Resolutions.SelectMany(res => formats.Select(fmt => (ResName: res.Key, Size: res.Value, Format: fmt.Format, Ext: fmt.Ext))).ToArray();
+                var combinaisons = Formats
+                    .SelectMany(res => formatsExport.Select(fmt =>
+                        (NomFormat: res.Key, Taille: res.Value, Format: fmt.Format, Ext: fmt.Ext)))
+                    .ToArray();
 
-                var innerOptions = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+                var optionsInternes = new ParallelOptions
+                { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
 
-                Parallel.ForEach(combos, innerOptions, combo =>
+                Parallel.ForEach(combinaisons, optionsInternes, combo =>
                 {
                     try
                     {
-                        using var ms = new MemoryStream(data);
+                        using var ms = new MemoryStream(octets);
                         using var original = Image.FromStream(ms);
 
-                        var (targetW, targetH) = combo.Size;
-                        using var resized = ResizeImage(original, targetW, targetH);
+                        var (largeurCible, hauteurCible) = combo.Taille;
+                        using var redimensionnee = Redimensionner(original, largeurCible, hauteurCible);
 
-                        string baseName = Path.GetFileNameWithoutExtension(file);
-                        string outName = $"{baseName}_{combo.ResName}{combo.Ext}";
-                        string outputPath = Path.Combine(outputFolder, outName);
+                        string nomBase = Path.GetFileNameWithoutExtension(fichier);
+                        string nomFichier = $"{nomBase}_{combo.NomFormat}{combo.Ext}";
+                        string cheminSortie = Path.Combine(dossierSortie, nomFichier);
 
                         if (combo.Format.Equals(ImageFormat.Jpeg))
                         {
-                            var encoder = GetEncoder(ImageFormat.Jpeg);
-                            var encoderParams = new EncoderParameters(1);
-                            encoderParams.Param[0] = new EncoderParameter(Encoder.Quality, 90L);
-                            resized.Save(outputPath, encoder, encoderParams);
+                            var codec = TrouverCodec(ImageFormat.Jpeg);
+                            var parametres = new EncoderParameters(1);
+                            parametres.Param[0] = new EncoderParameter(Encoder.Quality, 90L);
+                            redimensionnee.Save(cheminSortie, codec, parametres);
                         }
                         else
                         {
-                            resized.Save(outputPath, combo.Format);
+                            redimensionnee.Save(cheminSortie, combo.Format);
                         }
 
-                        Console.WriteLine($"  ✓ {combo.ResName} {combo.Ext} → {resized.Width}x{resized.Height} saved");
+                        Console.WriteLine($"   ✓ {combo.NomFormat} {combo.Ext} — {redimensionnee.Width}x{redimensionnee.Height}px");
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"  ✗ Error processing combo for file {Path.GetFileName(file)}: {ex.Message}");
+                        Console.WriteLine($"   ✗ Erreur sur {Path.GetFileName(fichier)} ({combo.NomFormat}{combo.Ext}) : {ex.Message}");
                     }
                 });
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"  ✗ Error reading file {Path.GetFileName(file)}: {ex.Message}");
+                Console.WriteLine($"   ✗ Impossible de lire {Path.GetFileName(fichier)} : {ex.Message}");
             }
         });
 
-        sw.Stop();
-        Console.WriteLine("\n[Parallel] Done!");
-        Console.WriteLine($"[Parallel] Elapsed: {sw.ElapsedMilliseconds} ms");
+        chrono.Stop();
+        Console.WriteLine($"\nTerminé en {chrono.ElapsedMilliseconds} ms.");
     }
 
-    static Bitmap ResizeImage(Image original, int targetW, int targetH)
+    static Bitmap Redimensionner(Image original, int largeurMax, int hauteurMax)
     {
-        float ratio = Math.Min((float)targetW / original.Width,
-                               (float)targetH / original.Height);
-        int newW = Math.Max(1, (int)(original.Width * ratio));
-        int newH = Math.Max(1, (int)(original.Height * ratio));
+        float ratio = Math.Min((float)largeurMax / original.Width,
+                               (float)hauteurMax / original.Height);
 
-        var resized = new Bitmap(newW, newH);
-        resized.SetResolution(original.HorizontalResolution, original.VerticalResolution);
+        int nouvelleLargeur = Math.Max(1, (int)(original.Width * ratio));
+        int nouvelleHauteur = Math.Max(1, (int)(original.Height * ratio));
 
-        using var graphics = Graphics.FromImage(resized);
-        graphics.CompositingMode = CompositingMode.SourceCopy;
-        graphics.CompositingQuality = CompositingQuality.HighQuality;
-        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        graphics.SmoothingMode = SmoothingMode.HighQuality;
-        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var bitmap = new Bitmap(nouvelleLargeur, nouvelleHauteur);
+        bitmap.SetResolution(original.HorizontalResolution, original.VerticalResolution);
 
-        using var wrapMode = new ImageAttributes();
-        wrapMode.SetWrapMode(WrapMode.TileFlipXY);
+        using var g = Graphics.FromImage(bitmap);
 
-        graphics.DrawImage(original, new Rectangle(0, 0, newW, newH), 0, 0, original.Width, original.Height, GraphicsUnit.Pixel, wrapMode);
+        g.CompositingMode = CompositingMode.SourceCopy;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.SmoothingMode = SmoothingMode.HighQuality;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-        return resized;
+        using var attrs = new ImageAttributes();
+        attrs.SetWrapMode(WrapMode.TileFlipXY);
+
+        g.DrawImage(original,
+            new Rectangle(0, 0, nouvelleLargeur, nouvelleHauteur),
+            0, 0, original.Width, original.Height,
+            GraphicsUnit.Pixel, attrs);
+
+        return bitmap;
     }
 
-    static ImageCodecInfo GetEncoder(ImageFormat format)
+    static ImageCodecInfo TrouverCodec(ImageFormat format)
     {
-        return ImageCodecInfo.GetImageEncoders().FirstOrDefault(codec => codec.FormatID == format.Guid)
+        return ImageCodecInfo.GetImageEncoders()
+                             .FirstOrDefault(c => c.FormatID == format.Guid)
                ?? ImageCodecInfo.GetImageEncoders()[0];
     }
 }
