@@ -1,3 +1,8 @@
 <Solution>
   <Project Path="ConsoleApp1/ConsoleApp1.csproj" />
+  <Project Path="ConsoleApp2/ConsoleApp2.csproj" />
+  <Project Path="fileConverter/fileConverter.csproj" Id="0f17959d-2e14-4d4c-9573-a448139a2e39" />
+  <Project Path="image/imageResizer.csproj" Id="62dec4cd-ead1-42e6-b712-06248972908e" />
+  <Project Path="imageResizerParallel/imageResizerParallel.csproj" Id="007f84dc-ced0-4c3b-a2ab-34a126a91dd0" />
+  <Project Path="perf/perf.csproj" Id="ac320d90-0668-4649-af6a-d8acf8457df7" />
 </Solution>
